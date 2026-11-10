@@ -1,4 +1,4 @@
-import { logo, render, esc, go, on, $, busy, showError, spinner } from '../ui';
+import { logo, render, esc, go, on, $, busy, showError, spinner, footer, fmtTime } from '../ui';
 import { api, ApiError, type Board, type Me } from '../api';
 import { ADMIN_KEY } from '../auth';
 import { unsealPanel } from './board';
@@ -8,9 +8,10 @@ export async function adminView() {
   spinner();
   const me = await api<Me>('/me');
   if (!me.isAdmin) return lockScreen(me);
-  const [list, board] = await Promise.all([
+  const [list, board, { requests }] = await Promise.all([
     api<{ participants: Array<{ id: number; name: string; email: string | null; family: string | null; is_kid: number }>; exclusions: Array<{ a: string; b: string }> }>('/admin/participants'),
     api<Board>('/board'),
+    api<{ requests: AccessRequest[] }>('/admin/access-requests'),
   ]);
   const draft = me.game.status !== 'started';
   const check =
@@ -55,12 +56,14 @@ export async function adminView() {
     </section>
     <section class="card">
       <h2>2. Start the draw</h2>
-      <p>The server runs the draw and seals the matches. <b>Nobody can see them, you included.</b> The list is locked after this.</p>
+      <p>The server runs the draw and seals who is whose Secret Santa. <b>Nobody can see it, you included.</b> The list is locked after this.</p>
       ${checkNote(check)}
       <p class="error" id="start-err" hidden></p>
       <button class="btn" id="start" ${list.participants.filter((p) => !p.is_kid).length < 3 ? 'disabled' : ''}>Start Secret Santa 🎁</button>
     </section>`
     }
+
+    ${requestsCard(requests, started)}
 
     ${
       board.participants.some((p) => p.google)
@@ -71,6 +74,7 @@ export async function adminView() {
         .filter((p) => p.google)
         .map((p) => `<li><span class="who">${esc(p.name)}<small>${esc(p.google)}</small></span><button class="btn small ghost" data-unlock="${p.id}" data-revealed="${p.revealed ? 1 : 0}">Unlink</button></li>`)
         .join('')}</ul>
+      <p class="error" id="unlink-err" hidden></p>
     </section>`
         : ''
     }
@@ -84,7 +88,7 @@ export async function adminView() {
       <p class="error" id="un-err" hidden></p>
       <div class="stack">
         ${!board.unseal || board.unseal.unsealedAt ? '<button class="btn ghost" id="req">Request unseal</button>' : ''}
-        ${board.unseal?.approved ? '<button class="btn" id="view">View all matches 👁</button>' : ''}
+        ${board.unseal?.approved ? '<button class="btn" id="view">View all Secret Santas 👁</button>' : ''}
       </div>
       <div id="pairs"></div>
     </section>`
@@ -92,9 +96,9 @@ export async function adminView() {
     }
     <section class="card danger">
       <h2>⚠️ Danger zone: restart</h2>
-      <p class="muted"><b>Redraw</b> keeps the list but deletes all matches, opened envelopes, approvals and the log, and goes back to Draft.
+      <p class="muted"><b>Redraw</b> keeps the list but deletes all Secret Santas, opened envelopes, approvals and the log, and goes back to Draft.
         <b>Wipe everything</b> also deletes the list and Google links. Everyone sees that the game was restarted.</p>
-      ${done ? `<p class="error">${done} ${done === 1 ? 'person has' : 'people have'} already opened their envelope. After a restart they get a new match.</p>` : ''}
+      ${done ? `<p class="error">${done} ${done === 1 ? 'person has' : 'people have'} already opened their envelope. After a restart they get a new Secret Santa.</p>` : ''}
       <label for="reset-word">Type RESET to confirm</label>
       <input id="reset-word" autocomplete="off" autocapitalize="characters" placeholder="RESET" />
       <label for="reset-pw" style="margin-top:8px">Admin password</label>
@@ -110,7 +114,7 @@ export async function adminView() {
       ${me.participant ? '<button class="btn ghost light" id="home">My envelope 🎁</button>' : ''}
       <button class="btn ghost light" id="refresh">Refresh 🔄</button>
     </div>
-    <div class="footer-links"><button class="link" id="lock">🔒 Lock the admin panel</button></div>
+    ${footer('<button class="link" id="lock">🔒 Lock the admin panel</button>')}
   `);
 
   const armed = () => $<HTMLInputElement>('#reset-word').value.trim() === 'RESET' && !!$<HTMLInputElement>('#reset-pw').value;
@@ -123,8 +127,8 @@ export async function adminView() {
   const reset = (mode: 'redraw' | 'wipe') => async () => {
     const what =
       mode === 'wipe'
-        ? 'WIPE EVERYTHING: the list, matches, Google links and the log are deleted. You paste the list again afterwards.'
-        : 'REDRAW: all matches, opened envelopes, approvals and the log are deleted. The list stays, and you start a new draw.';
+        ? 'WIPE EVERYTHING: the list, Secret Santas, Google links and the log are deleted. You paste the list again afterwards.'
+        : 'REDRAW: all Secret Santas, opened envelopes, approvals and the log are deleted. The list stays, and you start a new draw.';
     if (!confirm(`${what}\n\nThis can't be undone. Continue?`)) return;
     $('#reset-err').hidden = true;
     try {
@@ -204,15 +208,47 @@ export async function adminView() {
 
   document.querySelectorAll<HTMLButtonElement>('[data-unlock]').forEach((b) =>
     b.addEventListener('click', async () => {
-      const warn = b.dataset.revealed === '1' ? '\n\n⚠️ This person has already opened their envelope, so whoever linked it may have seen the match.' : '';
+      const warn = b.dataset.revealed === '1' ? '\n\n⚠️ This person has already opened their envelope, so whoever linked it may have seen their Secret Santa.' : '';
       if (!confirm(`Unlink this Google account? Everyone will see this in the log.${warn}`)) return;
-      await api('/admin/unlock-claim', { body: { id: Number(b.dataset.unlock) } });
-      adminView();
+      $('#unlink-err').hidden = true;
+      try {
+        await busy(b, 'Unlinking…', () => api('/admin/unlock-claim', { body: { id: Number(b.dataset.unlock) } }));
+        adminView();
+      } catch (e) {
+        // Admin session expired: show the password form again.
+        if (e instanceof ApiError && e.adminLocked) return adminView();
+        showError('#unlink-err', e);
+      }
+    }),
+  );
+
+  // Access requests: "Add to the list" puts them in the editor (Save the list to finish), "Dismiss" deletes the request.
+  document.querySelectorAll<HTMLButtonElement>('[data-req-add]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const r = requests.find((x) => x.id === Number(b.dataset.reqAdd));
+      if (!r || !editor) return;
+      if (!editor.addAdult(`${r.firstName} ${r.lastName}`, r.email))
+        return showError('#req-err', new Error(`${r.firstName} ${r.lastName} is already on the list. Add their email there, or change the name.`));
+      $('#req-err').hidden = true;
+      b.disabled = true;
+      b.textContent = 'Added below ✓ Save the list to finish';
+    }),
+  );
+  document.querySelectorAll<HTMLButtonElement>('[data-req-dismiss]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm('Dismiss this request? It is deleted. They can send a new one.')) return;
+      try {
+        await busy(b, 'Dismissing…', () => api('/admin/access-requests/dismiss', { body: { id: Number(b.dataset.reqDismiss) } }));
+        adminView();
+      } catch (e) {
+        if (e instanceof ApiError && e.adminLocked) return adminView();
+        showError('#req-err', e);
+      }
     }),
   );
 
   on('#req', 'click', async () => {
-    if (!confirm('Ask the group to approve unsealing ALL matches? Everyone will see this request.')) return;
+    if (!confirm('Ask the group to approve unsealing ALL Secret Santas? Everyone will see this request.')) return;
     try {
       await api('/admin/unseal/request', { method: 'POST' });
       adminView();
@@ -222,7 +258,7 @@ export async function adminView() {
   });
 
   on('#view', 'click', async () => {
-    if (!confirm('Really view all matches? This is logged for everyone to see.')) return;
+    if (!confirm('Really view all Secret Santas? This is logged for everyone to see.')) return;
     try {
       const { pairs } = await api<{ pairs: Array<{ giver: string; receiver: string; isKid: boolean }> }>('/admin/unsealed');
       const table = (title: string, list: typeof pairs) =>
@@ -238,12 +274,46 @@ export async function adminView() {
   });
 }
 
+type AccessRequest = {
+  id: number;
+  firstName: string;
+  lastName: string;
+  email: string;
+  googleEmail: string;
+  googleName: string | null;
+  sentAt: string;
+};
+
+/** People who signed in with Google, weren't on the list, and asked to be added. */
+function requestsCard(requests: AccessRequest[], started: boolean): string {
+  if (!requests.length) return '';
+  return `<section class="card">
+    <h2>🙋 Access requests <span class="pill">${requests.length}</span></h2>
+    <p class="muted">${
+      started
+        ? 'The draw has started, so the list is locked. To add someone, restart with Redraw (Danger zone), then add them.'
+        : '<b>Add to the list</b> puts them under Singles in the list below (move them to a family if needed). <b>Save the list</b> to finish: the request then disappears.'
+    }</p>
+    <ul class="people">${requests
+      .map(
+        (r) => `<li class="req"><span class="who">${esc(r.firstName)} ${esc(r.lastName)}
+          <small>${esc(r.email)}${r.googleEmail !== r.email ? ` · signed in as ${esc(r.googleEmail)}` : ''}${r.googleName ? ` · Google name: ${esc(r.googleName)}` : ''} · ${esc(fmtTime(r.sentAt))}</small></span>
+          <span class="req-actions">
+            ${started ? '' : `<button class="btn small green" data-req-add="${r.id}">Add to the list</button>`}
+            <button class="btn small ghost" data-req-dismiss="${r.id}">Dismiss</button>
+          </span></li>`,
+      )
+      .join('')}</ul>
+    <p class="error" id="req-err" hidden></p>
+  </section>`;
+}
+
 /** Result of the server's test draw on the saved list, shown above the Start button. */
 function checkNote(check: { ok: boolean; relaxed: string[]; error?: string } | null): string {
   if (!check) return '';
   if (!check.ok) return `<div class="check bad">❌ <b>The draw can't work yet.</b> ${esc(check.error ?? '')}</div>`;
-  if (!check.relaxed.length) return '<div class="check good">✅ Test draw OK: everyone gets a match, and all rules are kept.</div>';
-  return `<div class="check warn">⚠️ <b>Everyone gets a match, but not every rule can be kept:</b>
+  if (!check.relaxed.length) return '<div class="check good">✅ Test draw OK: everyone gets a Secret Santa, and all rules are kept.</div>';
+  return `<div class="check warn">⚠️ <b>Everyone gets a Secret Santa, but not every rule can be kept:</b>
     <ul>${check.relaxed.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
     Change the list to keep all rules, or start anyway and confirm.</div>`;
 }
@@ -254,7 +324,7 @@ function lockScreen(me: Me) {
     ${logo('Admin panel 🔒')}
     <section class="card festive">
       <h2>Enter the admin password</h2>
-      <p class="muted">Every try is shown in the activity log. After 5 wrong tries, wait 15 minutes.</p>
+      <p class="muted">Every try is shown in the activity log. After 5 wrong tries, wait 15 minutes (20 wrong tries: wait a day).</p>
       <form id="unlock" class="stack">
         <input id="pw" type="password" autocomplete="current-password" aria-label="Admin password" required />
         <p class="error" id="pw-err" hidden></p>
@@ -264,6 +334,7 @@ function lockScreen(me: Me) {
     <div class="btn-row">
       ${me.participant ? '<button class="btn ghost light" id="home">Back to my envelope 🎁</button>' : ''}
     </div>
+    ${footer()}
   `);
   $<HTMLInputElement>('#pw').focus();
   on('#home', 'click', () => go('#/home'));
