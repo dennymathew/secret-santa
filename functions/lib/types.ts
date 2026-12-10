@@ -11,6 +11,10 @@ export interface Env {
   TEST_MODE?: string;
   /** Set by Cloudflare Pages: the git branch of this deployment. */
   CF_PAGES_BRANCH?: string;
+  /** Secret: passcode for the admin panel's "Reveal results" button. */
+  REVEAL_PASSCODE?: string;
+  /** Secret: key for GET /api/results (X-Api-Key header), used by the guessing game. */
+  RESULTS_API_KEY?: string;
 }
 
 export interface Participant {

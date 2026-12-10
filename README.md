@@ -11,7 +11,7 @@ A cute, mobile-first Secret Santa site for the Berlin Mallus.
 - **Emergency unseal:** the admin can see all Secret Santas only after **5 participants approve**, and everyone sees that it happened.
 - The **admin panel has its own sign-in** ("🛠 Sign in as admin" at the bottom of the sign-in page): Google only, and only for emails on the admin list (`./scripts/admins.sh`). Admins don't have to be participants. The admin side looks different (dark, with a blue admin bar), and an admin session can't open envelopes: to see your own, sign out and use the normal sign-in. It has a **restart switch**: redraw (keep the list) or wipe everything.
 - A separate **test site** with its **own database**, with a fake Google sign-in (type any name and email), so you can try the whole flow after deploying.
-- The site closes automatically on **12 Dec 2026** (midnight Berlin time, so the last day to play is 11 Dec). The sign-in page promises that **all accounts and data are removed on 12 December 2026**: the admin does that by hand, see [12 December: remove all data](#12-december-remove-all-data).
+- The site closes automatically on **13 Dec 2026** (midnight Berlin time, so the last day to play is 12 Dec). The sign-in page promises that **all accounts and data are removed on 13 December 2026**: the admin does that by hand, see [13 December: remove all data](#13-december-remove-all-data).
 
 Stack: Vite + vanilla TypeScript (frontend), Cloudflare Pages Functions + Hono (API), Cloudflare D1 (SQLite), Firebase Auth (Google). Everything runs on free plans.
 
@@ -54,6 +54,8 @@ Run everything from the project folder. **Real** = https://berlinmallusanta.page
 | Old secrets, no longer used | `npx wrangler pages secret delete ADMIN_PASSWORD_HASH --project-name berlinmallusanta --env production` | Also `ADMIN_EMAILS` once its admins have signed in once (they're moved to the admin list then), and the same with `--env preview` |
 | List secrets | `npx wrangler pages secret list --project-name berlinmallusanta --env production` | Use `--env preview` for test. Only shows the names, never the values |
 | Delete the old phone secret | `npx wrangler pages secret delete ADMIN_PHONES --project-name berlinmallusanta --env production` | Not used any more. Also run it with `--env preview` |
+| Reveal passcode | `npx wrangler pages secret put REVEAL_PASSCODE --project-name berlinmallusanta --env production` | Asked for by the admin panel's "Reveal results" button. Same with `--env preview` for test |
+| Results API key | `npx wrangler pages secret put RESULTS_API_KEY --project-name berlinmallusanta --env production` | Generate with `openssl rand -hex 24`. The guessing game sends it as the `X-Api-Key` header to `GET /api/results`. Same with `--env preview` for test |
 | Match key: **real** / **test** | `./scripts/set-match-key.sh` / `./scripts/set-match-key.sh --preview` | Only once, before the game starts. **Never** after the game starts, or nobody can open their envelope |
 
 After changing a secret, redeploy so the site picks it up: Cloudflare dashboard → the Pages project → **Deployments → Retry**, or push a commit.
@@ -78,7 +80,7 @@ After changing a secret, redeploy so the site picks it up: Cloudflare dashboard 
 | What | Command |
 |---|---|
 | Log in to Cloudflare | `npx wrangler login` |
-| **12 Dec: remove all data** (promised on the sign-in page) | See [12 December: remove all data](#12-december-remove-all-data) |
+| **13 Dec: remove all data** (promised on the sign-in page) | See [13 December: remove all data](#13-december-remove-all-data) |
 | After Christmas: delete everything | `npx wrangler d1 delete berlinmallusanta`, `npx wrangler d1 delete berlinmallusanta-test`, `npx wrangler pages project delete berlinmallusanta`, then delete the Firebase project |
 
 ---
@@ -203,9 +205,9 @@ Before sharing with everyone, try Google sign-in with an email on the list and w
 
 ---
 
-## 12 December: remove all data
+## 13 December: remove all data
 
-The sign-in page tells everyone that all accounts and data are removed on **12 December 2026**. The site closes by itself at midnight (`GAME_ENDS_AT`), but **deleting the data is your job that day**:
+The sign-in page tells everyone that all accounts and data are removed on **13 December 2026**. The site closes by itself at midnight (`GAME_ENDS_AT`), but **deleting the data is your job that day**:
 
 1. Wipe the real database. This also removes the activity log and the admin login log, which the in-app "Wipe everything" keeps:
    ```bash

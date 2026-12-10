@@ -45,7 +45,7 @@ export interface Me {
   participant: { id: number; name: string; revealedAt: string | null } | null;
   needsClaim: boolean;
   kids: Array<{ id: number; name: string; revealedAt: string | null }>;
-  game: { status: 'draft' | 'started'; startedAt: string | null; endsAt: string };
+  game: { status: 'draft' | 'started'; startedAt: string | null; endsAt: string; resultsRevealedAt: string | null };
 }
 
 export interface Board {

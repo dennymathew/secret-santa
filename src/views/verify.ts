@@ -22,7 +22,7 @@ export async function verifyView() {
       <div class="stack" style="margin-top:12px">
         <button class="btn" id="google" type="button">${GOOGLE_ICON} Sign in with Google</button>
       </div>
-      <p class="muted small center" style="margin:12px 0 0">All accounts and user data will be removed on 12 December 2026.</p>
+      <p class="muted small center" style="margin:12px 0 0">All accounts and user data will be removed on 13 December 2026.</p>
     </section>
     <div class="footer-links"><a href="#/admin-login" class="link">🛠 Sign in as admin</a></div>
   `);
