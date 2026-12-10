@@ -13,6 +13,7 @@ const EVENT_TEXT: Record<string, (a: string, d: string) => string> = {
   admin_unlocked: (a) => `🔑 ${a} signed in to the admin panel`,
   admin_login_failed: (a) => `🚫 Wrong admin password (${a})`,
   game_reset: (a, d) => `🔄 ${a} restarted the game (${d})`,
+  results_revealed: (a) => `🎉 ${a} revealed everyone's Secret Santa`,
 };
 
 /** The activity log: the same on the status board and in the admin panel. */

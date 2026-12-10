@@ -14,7 +14,7 @@ migrations_dir = "migrations"
 FIREBASE_PROJECT_ID = "secretsantaberlinmallus"
 # Admins are kept in the database (admins table): ./scripts/admins.sh add you@gmail.com
 # After this moment the site is closed
-GAME_ENDS_AT = "2026-12-12T00:00:00+01:00"
+GAME_ENDS_AT = "2026-12-13T00:00:00+01:00"
 # Approvals needed before the admin can see all matches
 UNSEAL_QUORUM = "5"
 
@@ -38,5 +38,5 @@ migrations_dir = "migrations"
 [env.preview.vars]
 TEST_MODE = "1"
 FIREBASE_PROJECT_ID = "secretsantaberlinmallus"
-GAME_ENDS_AT = "2026-12-12T00:00:00+01:00"
+GAME_ENDS_AT = "2026-12-13T00:00:00+01:00"
 UNSEAL_QUORUM = "5"

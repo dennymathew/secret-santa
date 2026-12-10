@@ -81,6 +81,8 @@ export async function adminView() {
     </section>`
         : ''
     }
+    ${started ? revealCard(board.game.resultsRevealedAt) : ''}
+
     <section class="card danger">
       <h2>⚠️ Danger zone: restart</h2>
       <p class="muted"><b>Redraw</b> keeps the list but deletes all Secret Santas, opened envelopes, approvals and the log, and goes back to Draft.
@@ -130,6 +132,22 @@ export async function adminView() {
     }
   };
   on('#redraw', 'click', reset('redraw'));
+
+  // Reveal results: the guessing game's results list starts returning everyone's Secret Santa.
+  on('#reveal', 'click', async () => {
+    const passcode = $<HTMLInputElement>('#reveal-code').value.trim();
+    $('#reveal-err').hidden = true;
+    if (!passcode) return showError('#reveal-err', new Error('Enter the reveal passcode.'));
+    if (!confirm("REVEAL RESULTS: everyone's Secret Santa becomes available to the guessing game, and everyone sees this in the log.\n\nThis can't be undone. Continue?"))
+      return;
+    try {
+      await busy($<HTMLButtonElement>('#reveal'), 'Revealing…', () => api('/admin/reveal-results', { body: { passcode } }));
+      adminView();
+    } catch (e) {
+      if (e instanceof ApiError && e.adminLocked) return go('#/admin-login');
+      showError('#reveal-err', e);
+    }
+  });
   on('#wipe', 'click', reset('wipe'));
 
   // The list editor (families → adults/kids, never-match pairs, raw sheet).
@@ -389,4 +407,23 @@ function checkNote(check: { ok: boolean; relaxed: string[]; error?: string } | n
   return `<div class="check warn">⚠️ <b>Everyone gets a Secret Santa, but not every rule can be kept:</b>
     <ul>${check.relaxed.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
     Change the list to keep all rules, or start anyway and confirm.</div>`;
+}
+
+function revealCard(revealedAt: string | null) {
+  if (revealedAt)
+    return `<section class="card festive">
+      <h2>🎉 Results revealed</h2>
+      <p>Revealed ${esc(fmtTime(revealedAt))}. The guessing game can now see everyone's Secret Santa.</p>
+    </section>`;
+  return `<section class="card">
+      <h2>🎉 Reveal results</h2>
+      <p class="muted">For the "guess your Santa" game: once revealed, its results list shows who everyone's Secret Santa is.
+        Until then it only shows names. Everyone sees the reveal in the log. It can't be undone (except by restarting the game).</p>
+      <label for="reveal-code">Reveal passcode</label>
+      <input id="reveal-code" type="password" inputmode="numeric" autocomplete="off" placeholder="Passcode" />
+      <p class="error" id="reveal-err" hidden></p>
+      <div class="stack" style="margin-top:12px">
+        <button class="btn" id="reveal">Reveal results 🎉</button>
+      </div>
+    </section>`;
 }

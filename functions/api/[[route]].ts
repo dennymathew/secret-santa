@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import { handle } from 'hono/cloudflare-pages';
 import type { Env, Identity, Participant } from '../lib/types';
 import { verifyIdentity, isTestMode } from '../lib/auth';
@@ -6,6 +7,7 @@ import { drawPoolsSafe, DrawError, type Relaxation } from '../lib/draw';
 import { getKey, seal, unseal } from '../lib/crypto';
 import { matchSignIn, maskEmail, isEmail, listFromEnv } from '../lib/nameMatch';
 import { identityKey, signAdminSession, verifyAdminSession } from '../lib/adminAuth';
+import { buildResults, secretEquals } from '../lib/results';
 
 /** A participant-side request: signed in with Google (Firebase ID token). */
 type Who = {
@@ -22,17 +24,31 @@ const app = new Hono<App>().basePath('/api');
 
 const now = () => new Date().toISOString();
 const quorum = (env: Env) => Math.max(1, Number(env.UNSEAL_QUORUM ?? '5') || 5);
-const endsAt = (env: Env) => env.GAME_ENDS_AT ?? '2026-12-12T00:00:00+01:00';
+const endsAt = (env: Env) => env.GAME_ENDS_AT ?? '2026-12-13T00:00:00+01:00';
 
 async function logEvent(db: D1Database, type: string, actor: string | null, detail: string | null = null) {
   await db.prepare('INSERT INTO events (type, actor_name, detail) VALUES (?, ?, ?)').bind(type, actor, detail).run();
 }
 
 async function gameStatus(db: D1Database) {
-  return (await db.prepare('SELECT status, started_at FROM game WHERE id = 1').first<{
+  return (await db.prepare('SELECT status, started_at, results_revealed_at FROM game WHERE id = 1').first<{
     status: 'draft' | 'started';
     started_at: string | null;
+    results_revealed_at: string | null;
   }>())!;
+}
+
+/** Every assignment, decrypted: giver id -> receiver id. */
+async function allPairs(env: Env) {
+  const { results: rows } = await env.DB.prepare('SELECT giver_id, ciphertext, iv FROM assignments').all<{
+    giver_id: number;
+    ciphertext: string;
+    iv: string;
+  }>();
+  const key = await getKey(env.MATCH_KEY);
+  return Promise.all(
+    rows.map(async (r) => ({ giverId: r.giver_id, receiverId: await unseal(key, r.giver_id, r.ciphertext, r.iv) })),
+  );
 }
 
 // ---------- Global guards ----------
@@ -51,6 +67,22 @@ app.use('*', async (c, next) => {
 // ---------- Public ----------
 // The frontend asks this on load: on the test site it skips Firebase and uses a fake Google sign-in.
 app.get('/config', (c) => c.json({ testMode: isTestMode(c.env) }));
+
+// The results list for the "guess your santa" game (built by another developer). Needs the shared key in
+// X-Api-Key, not a sign-in. Every secretSanta is empty until the admin presses "Reveal results".
+app.use('/results', cors({ origin: '*', allowMethods: ['GET'], allowHeaders: ['X-Api-Key'] }));
+app.get('/results', async (c) => {
+  if (!(await secretEquals(c.req.header('X-Api-Key'), c.env.RESULTS_API_KEY)))
+    return c.json({ error: 'Missing or wrong X-Api-Key.' }, 401);
+  const game = await gameStatus(c.env.DB);
+  const revealed = !!game.results_revealed_at;
+  const { results: people } = await c.env.DB.prepare(
+    'SELECT id, name, google_email FROM participants ORDER BY name COLLATE NOCASE',
+  ).all<{ id: number; name: string; google_email: string | null }>();
+  // Nothing is decrypted before the reveal.
+  const pairs = revealed ? await allPairs(c.env) : [];
+  return c.json({ revealed, userList: buildResults(people, pairs, revealed) });
+});
 
 // ---------- Admins ----------
 /** Is this email on the admin list (the admins table, managed with scripts/admins.sh)? */
@@ -315,7 +347,12 @@ async function boardData(env: Env, me: number | null) {
     'SELECT ts, type, actor_name, detail FROM events ORDER BY id DESC LIMIT 100',
   ).all();
   return {
-    game: { status: game.status, startedAt: game.started_at, endsAt: endsAt(env) },
+    game: {
+      status: game.status,
+      startedAt: game.started_at,
+      endsAt: endsAt(env),
+      resultsRevealedAt: game.results_revealed_at,
+    },
     participants: people.map((p) => ({
       id: p.id,
       name: p.name,
@@ -399,13 +436,40 @@ admin.post('/reset', async (c) => {
     db.prepare('DELETE FROM unseal_requests'),
     db.prepare('DELETE FROM assignments'),
     db.prepare('DELETE FROM events'),
-    db.prepare("UPDATE game SET status = 'draft', started_at = NULL WHERE id = 1"),
+    db.prepare("UPDATE game SET status = 'draft', started_at = NULL, results_revealed_at = NULL WHERE id = 1"),
     ...(mode === 'wipe'
       ? [db.prepare('DELETE FROM exclusions'), db.prepare('DELETE FROM participants'), db.prepare('DELETE FROM access_requests')]
       : [db.prepare('UPDATE participants SET revealed_at = NULL')]),
   ]);
   await logEvent(db, 'game_reset', actor, mode === 'wipe' ? 'everything wiped' : 'list kept, new draw needed');
   return c.json({ ok: true });
+});
+
+// Reveal results: from now on GET /api/results returns everyone's Secret Santa. Needs the reveal passcode.
+const REVEAL_MAX_FAILS = 5;
+admin.post('/reveal-results', async (c) => {
+  const { passcode } = await c.req.json<{ passcode?: string }>().catch(() => ({ passcode: undefined }));
+  const db = c.env.DB;
+  const email = c.get('admin').email;
+  const attemptKey = `reveal:${email}`;
+  const fails = await db
+    .prepare("SELECT COUNT(*) AS n FROM admin_logins WHERE identity = ? AND ok = 0 AND ts > datetime('now', '-15 minutes')")
+    .bind(attemptKey)
+    .first<{ n: number }>();
+  if ((fails?.n ?? 0) >= REVEAL_MAX_FAILS)
+    return c.json({ error: 'Too many wrong passcodes. Try again in 15 minutes.' }, 429);
+  if (!c.env.REVEAL_PASSCODE) return c.json({ error: 'The reveal passcode is not set up on the server.' }, 500);
+  if (!(await secretEquals(typeof passcode === 'string' ? passcode.trim() : '', c.env.REVEAL_PASSCODE))) {
+    await db.prepare('INSERT INTO admin_logins (identity, ok) VALUES (?, 0)').bind(attemptKey).run();
+    return c.json({ error: 'Wrong passcode.' }, 403);
+  }
+  const game = await gameStatus(db);
+  if (game.status !== 'started') return c.json({ error: 'Start the game before revealing results.' }, 409);
+  if (game.results_revealed_at) return c.json({ ok: true, resultsRevealedAt: game.results_revealed_at });
+  const at = now();
+  await db.prepare('UPDATE game SET results_revealed_at = ? WHERE id = 1').bind(at).run();
+  await logEvent(db, 'results_revealed', await adminActor(db, email));
+  return c.json({ ok: true, resultsRevealedAt: at });
 });
 
 interface ImportBody {

@@ -7,3 +7,8 @@ MATCH_KEY=REPLACE_WITH_openssl_rand_-base64_32
 
 # Admins are kept in the local database. Add one, then "Sign in as admin" with that email:
 #   ./scripts/admins.sh add name@gmail.com --local
+
+# Passcode for the admin panel's "Reveal results" button (a secret on the real and test sites).
+REVEAL_PASSCODE=REPLACE_ME
+# Key for GET /api/results (sent as the X-Api-Key header). Generate with: openssl rand -hex 24
+RESULTS_API_KEY=REPLACE_ME
